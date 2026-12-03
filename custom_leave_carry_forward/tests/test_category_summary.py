@@ -44,7 +44,7 @@ class TestCategorySummary(FrappeTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
-		c = cls.company = fx.get_company()
+		c = cls.company = fx.prepare_company(cls)
 		today = getdate(nowdate())
 		cls.before = add_days(get_first_day(add_months(today, -1)), 4)
 		cls.start = get_first_day(today)

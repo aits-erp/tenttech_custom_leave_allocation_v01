@@ -1,4 +1,5 @@
-"""Whitelisted endpoints of the Category Summary view: drill-down and formatted Excel."""
+"""Whitelisted endpoints of the Category Summary and Reverse Production Validation views:
+drill-down and formatted Excel."""
 
 from io import BytesIO
 
@@ -8,6 +9,7 @@ from frappe.utils import cstr
 
 from custom_leave_carry_forward.custom_leave_carry_forward.report.stock_summary_with_detailed_breakup import (
 	category_summary,
+	reverse_production,
 )
 
 REPORT = "Stock Summary With Detailed Breakup"
@@ -24,13 +26,81 @@ def get_transactions(filters, category=None, item_code=None, column="in", kind=N
 
 
 @frappe.whitelist()
+def get_validation_transactions(filters, item_code):
+	get_report_doc(REPORT)
+	return reverse_production.get_transactions(frappe.parse_json(filters), item_code)
+
+
+@frappe.whitelist()
 def download_excel(filters):
 	get_report_doc(REPORT)
 	frappe.permissions.can_export("Stock Ledger Entry", raise_exception=True)
-	filters = category_summary.validate_filters(frappe.parse_json(filters))
-	frappe.response["filename"] = f"stock_summary_{filters.from_date}_to_{filters.to_date}.xlsx"
-	frappe.response["filecontent"] = build_workbook(filters)
+	filters = frappe.parse_json(filters)
+	if filters.get("view") == "Reverse Production Validation":
+		filters = reverse_production.validate_filters(filters)
+		name, content = "reverse_production_validation", build_validation_workbook(filters)
+	else:
+		filters = category_summary.validate_filters(filters)
+		name, content = "stock_summary", build_workbook(filters)
+	frappe.response["filename"] = f"{name}_{filters.from_date}_to_{filters.to_date}.xlsx"
+	frappe.response["filecontent"] = content
 	frappe.response["type"] = "binary"
+
+
+def build_validation_workbook(filters):
+	"""One header row per section, bold totals, mismatches in red."""
+	from openpyxl import Workbook
+	from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+
+	columns, rows = reverse_production.execute(filters)[:2]
+	fields = [c["fieldname"] for c in columns]
+	workbook = Workbook()
+	sheet = workbook.active
+	sheet.title = "Reverse Production"
+	thin = Side(style="thin", color="808080")
+	border = Border(left=thin, right=thin, top=thin, bottom=thin)
+	header_fill = PatternFill("solid", fgColor="D9E1F2")
+	total_fill = PatternFill("solid", fgColor="F2F2F2")
+	wrap = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+	for line, row in enumerate(rows, start=1):
+		kind = row["row_type"]
+		if kind == "blank":
+			continue
+		if kind in ("title", "section"):
+			cell = sheet.cell(row=line, column=1, value=cstr(row["label"]))
+			cell.data_type = "s"
+			cell.font = Font(bold=True)
+			continue
+		for column, field in enumerate(fields, start=1):
+			value = row.get(field)
+			cell = sheet.cell(row=line, column=column, value=value)
+			cell.border = border
+			if isinstance(value, str):
+				cell.data_type = "s"  # an item code starting with "=" must not become a formula
+			elif field.endswith("_val"):
+				cell.number_format = "#,##0.00"
+			elif field.endswith("_qty"):
+				cell.number_format = "#,##0.###"
+			if kind == "header":
+				cell.font, cell.fill, cell.alignment = Font(bold=True), header_fill, wrap
+			elif kind in ("total", "summary"):
+				cell.font = Font(bold=True)
+				cell.fill = total_fill
+			if field == "status" and value and value != reverse_production.MATCH:
+				cell.font = Font(bold=True, color="C00000")
+
+	for column, field in enumerate(fields, start=1):
+		letter = sheet.cell(row=1, column=column).column_letter
+		sheet.column_dimensions[letter].width = {"label": 26, "item_name": 24, "remarks": 60}.get(field, 15)
+	sheet.freeze_panes = "C1"
+	sheet.page_setup.orientation = "landscape"
+	sheet.page_setup.fitToWidth = 1
+	sheet.page_setup.fitToHeight = 0
+	sheet.sheet_properties.pageSetUpPr.fitToPage = True
+	output = BytesIO()
+	workbook.save(output)
+	return output.getvalue()
 
 
 def build_workbook(filters):

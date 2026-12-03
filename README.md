@@ -107,6 +107,59 @@ Include Zero Stock.
   that opens the standard Stock Ledger for that item/warehouse and period. Excel/CSV via the report menu.
 * Batch / serial numbers are not broken out (v15 stores them in Serial and Batch Bundles); inventory dimensions are not included.
 
+## Reverse Production Validation
+
+Choose **View = Reverse Production Validation**. It works out production for every Finished Goods and
+Semi Finished Goods item in two independent ways and compares them. Extra filters: **Qty Tolerance**
+and **Value Tolerance**. Leave them blank to use half a unit of the stock-quantity and currency precision.
+
+| | Method 1: Actual Production | Method 2: Reverse Production |
+|---|---|---|
+| Source | Submitted `Stock Entry` with purpose Manufacture, rows with `is_finished_item = 1` | Stock Ledger balances (the same figures as the Category Summary) |
+| Qty | `transfer_qty` (stock UOM) | FG: Closing + Net Sales Outward - Opening; SFG: Closing + Net Consumption Outward - Opening |
+| Value | Row `amount`. A valuation repost recalculates it. Raw-material cost is never used directly. | Closing value + net outward **ledger valuation** - opening value. Selling prices are never used. |
+
+*Net Sales Outward* = Delivery Notes and stock-updating Sales Invoices, less their returns.
+*Net Consumption Outward* = outgoing Manufacture rows, Material Consumption for Manufacture and
+Subcontracting supplied items, less returns. Returns are netted into the outward figure, so nothing
+is counted twice.
+
+Sections: one per category with item rows and a total, then **Final Reconciliation** (per category
+and overall, with matched / mismatched counts). The KPI cards show total actual and reverse quantity
+and value, both differences, and the number of matched and mismatched items. Click an item code to
+see both methods transaction by transaction. **Download Excel (Report Format)** works in this view too.
+
+### Movements that need an adjustment
+
+The reverse formula only holds when production and the outward type are the only movements. Every
+other movement in the period goes into **Other Movements** and is listed by type in **Remarks**.
+*Quantity / Value Difference* follow the formula exactly (Actual - Reverse). The **Validation Status**
+uses the *Unexplained Difference* = Difference + Other Movements. A known non-production movement
+is therefore never reported as a production error, but it is always shown.
+
+| Movement | Treatment |
+|---|---|
+| Sales returns (FG), consumption returns (SFG) | Netted into outward |
+| Stock Reconciliation, Material Receipt / Issue, Repack, Disassemble | Other movement (adjusted) |
+| Purchases and purchase returns of FG / SFG | Other movement (adjusted) |
+| Subcontracting Receipt of a finished item, scrap / by-product rows of Manufacture | Other movement: Method 1 counts only Manufacture finished rows |
+| Sales of SFG, consumption of FG | Other movement: not that category's outward type |
+| Warehouse transfers, same-company internal sales and purchases | Net to zero company-wide. With a warehouse filter, they are an other movement. |
+| Cancelled entries | Excluded on both sides (`is_cancelled`, `docstatus = 1`) |
+| Backdated entries | Counted at their posting date. ERPNext reposts later values. |
+| Opening-stock vouchers inside the period | Opening, as in Stock Balance |
+
+The status is **MATCH**, **QUANTITY MISMATCH**, **VALUE MISMATCH** or **BOTH MISMATCH**. For
+mismatches, Remarks also name the likely cause: Manufacture rows without ledger entries, a ledger
+value that differs from the entry amount (repost pending or failed), a ledger running-balance
+mismatch, or a Repost Item Valuation that has not completed. Manufactured items outside FG / SFG
+are listed in the report message rather than validated.
+
+Tested (`tests/test_reverse_production.py`) with real ERPNext v15 documents: Work Orders and
+Manufacture entries, Delivery Note with return, a stock-updating Sales Invoice, a transfer, a
+Material Receipt, a Stock Reconciliation, a cancelled Manufacture, a backdated Manufacture, and
+forced quantity and value mismatches. Batch / serial items and subcontracting have no dedicated tests.
+
 ## Tests
 
 Always pass `--app`; without it bench also runs other apps' test setup, which writes to the site.

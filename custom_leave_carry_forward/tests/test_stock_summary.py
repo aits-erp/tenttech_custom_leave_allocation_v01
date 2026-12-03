@@ -35,7 +35,7 @@ class TestStockSummary(FrappeTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
-		cls.company = fx.get_company()
+		cls.company = fx.prepare_company(cls)
 		today = getdate(nowdate())
 		cls.d1 = add_days(get_first_day(add_months(today, -1)), 4)  # last month
 		cls.d2 = get_first_day(today)  # 1st of this month

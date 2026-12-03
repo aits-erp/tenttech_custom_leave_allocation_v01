@@ -19,8 +19,9 @@ Per (item, warehouse) between ``from_date`` and ``to_date``:
 real valuation (FIFO / moving average, revaluations, landed cost) and is never qty x rate.
 Cancelled ledger rows (``is_cancelled = 1``) are excluded.
 
-Two views, chosen with the View filter: **Category Summary** (default, see ``category_summary.py``)
-and **Balance Listing**, described above.
+Three views, chosen with the View filter: **Category Summary** (default, see ``category_summary.py``),
+**Balance Listing**, described above, and **Reverse Production Validation** (see
+``reverse_production.py``).
 
 The Total row of the Balance Listing is added by Frappe itself (Report.add_total_row = 1).
 The Category Summary builds its own totals and tells Frappe to skip that row.
@@ -35,11 +36,13 @@ from frappe.utils import flt, getdate, nowdate
 
 from custom_leave_carry_forward.custom_leave_carry_forward.report.stock_summary_with_detailed_breakup import (
 	category_summary,
+	reverse_production,
 )
 from custom_leave_carry_forward.stock_ledger import ledger_query
 
 CATEGORY_VIEW = "Category Summary"
 LISTING_VIEW = "Balance Listing"
+VALIDATION_VIEW = "Reverse Production Validation"
 
 GROUP_ITEM_WH = "Item and Warehouse"
 GROUP_ITEM = "Item"
@@ -52,7 +55,10 @@ SUM_FIELDS = ("opening_qty", "opening_val", "in_qty", "in_val", "out_qty", "out_
 
 def execute(filters=None):
 	filters = frappe._dict(filters or {})
-	if (filters.get("view") or CATEGORY_VIEW) != LISTING_VIEW:
+	view = filters.get("view") or CATEGORY_VIEW
+	if view == VALIDATION_VIEW:
+		return reverse_production.execute(filters)
+	if view != LISTING_VIEW:
 		return category_summary.execute(filters)
 	validate_filters(filters)
 

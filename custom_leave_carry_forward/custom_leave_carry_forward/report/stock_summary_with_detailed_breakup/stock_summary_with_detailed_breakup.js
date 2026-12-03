@@ -7,8 +7,11 @@
 	const API =
 		"custom_leave_carry_forward.custom_leave_carry_forward.report.stock_summary_with_detailed_breakup.api";
 	const LISTING_ONLY = "eval:doc.view == 'Balance Listing'";
+	const VALIDATION = "Reverse Production Validation";
+	const VALIDATION_ONLY = `eval:doc.view == '${VALIDATION}'`;
 
 	const is_category_view = () => frappe.query_report.get_filter_value("view") !== "Balance Listing";
+	const is_validation_view = () => frappe.query_report.get_filter_value("view") === VALIDATION;
 	const escape = (value) => frappe.utils.escape_html(cstr(value));
 
 	function show_transactions(data, column) {
@@ -62,6 +65,122 @@
 		});
 	}
 
+	function transactions_table(rows, columns, money, footer) {
+		const body = rows
+			.map(
+				(r) =>
+					`<tr>${columns
+						.map(([, field, type]) => {
+							const v = r[field];
+							if (field === "voucher_no") {
+								return `<td><a href="${frappe.utils.get_form_link(r.voucher_type, v)}" target="_blank">${escape(v)}</a><br>
+									<small class="text-muted">${escape(__(r.voucher_type))}</small></td>`;
+							}
+							if (type === "date") return `<td>${frappe.datetime.str_to_user(v)}</td>`;
+							if (type === "qty") return `<td class="text-right">${format_number(v)}</td>`;
+							if (type === "money") return `<td class="text-right">${money(v)}</td>`;
+							return `<td>${escape(v)}</td>`;
+						})
+						.join("")}</tr>`
+			)
+			.join("");
+		const head = columns.map(([label, , type]) => `<th class="${["qty", "money"].includes(type) ? "text-right" : ""}">${label}</th>`).join("");
+		return `<div style="overflow:auto"><table class="table table-bordered table-sm">
+			<thead><tr>${head}</tr></thead>
+			<tbody>${body || `<tr><td colspan="${columns.length}" class="text-muted">${__("None")}</td></tr>`}</tbody>
+			${footer || ""}</table></div>`;
+	}
+
+	function show_validation_transactions(item_code) {
+		frappe.call({
+			method: `${API}.get_validation_transactions`,
+			args: { filters: frappe.query_report.get_filter_values(), item_code },
+			freeze: true,
+			callback: ({ message: m }) => {
+				const money = (v) => format_currency(v, m.currency);
+				const total = (bucket) => m.totals[bucket] || { qty: 0, value: 0 };
+				const more = (shown, count) =>
+					count > shown ? `<p class="text-muted">${__("Showing {0} of {1}. Totals cover all of them.", [shown, count])}</p>` : "";
+				const production = transactions_table(
+					m.production,
+					[
+						[__("Date"), "posting_date", "date"],
+						[__("Manufacture Entry"), "voucher_no"],
+						[__("Work Order"), "work_order"],
+						[__("Warehouse"), "warehouse"],
+						[__("Qty"), "qty", "qty"],
+						[__("Ledger Qty"), "ledger_qty", "qty"],
+						[__("Amount"), "value", "money"],
+						[__("Ledger Value"), "ledger_value", "money"],
+					],
+					money,
+					`<tfoot><tr><th colspan="4">${__("Actual Production")}</th><th class="text-right">${format_number(m.production_qty)}</th>
+						<th></th><th class="text-right">${money(m.production_value)}</th><th></th></tr></tfoot>`
+				);
+				const bucket_label = { production: __("Manufacture (ledger)"), out: m.outward_label, other: __("Other Movement") };
+				m.ledger.forEach((r) => (r.bucket_label = bucket_label[r.bucket]));
+				const summary = ["production", "out", "other"]
+					.map(
+						(b) => `<tr><td>${escape(bucket_label[b])}</td><td class="text-right">${format_number(total(b).qty)}</td>
+							<td class="text-right">${money(total(b).value)}</td></tr>`
+					)
+					.join("");
+				const ledger = transactions_table(
+					m.ledger,
+					[
+						[__("Date"), "posting_date", "date"],
+						[__("Voucher"), "voucher_no"],
+						[__("Bucket"), "bucket_label"],
+						[__("Movement"), "movement"],
+						[__("Warehouse"), "warehouse"],
+						[__("Qty (+ in / - out)"), "qty", "qty"],
+						[__("Value"), "value", "money"],
+					],
+					money
+				);
+				const dialog = new frappe.ui.Dialog({
+					title: `${item_code} - ${__("Reverse Production Validation")}`,
+					size: "extra-large",
+				});
+				dialog.$body.html(
+					`<h5>${__("Method 1: Manufacture entries (finished rows)")}</h5>${more(m.production.length, m.production_count)}${production}
+					<h5>${__("Method 2: Stock Ledger movements in the period")}</h5>
+					<table class="table table-bordered table-sm" style="width:auto"><thead><tr><th>${__("Bucket")}</th>
+						<th class="text-right">${__("Qty")}</th><th class="text-right">${__("Value")}</th></tr></thead><tbody>${summary}</tbody></table>
+					${more(m.ledger.length, m.ledger_count)}${ledger}`
+				);
+				dialog.show();
+			},
+		});
+	}
+
+	function format_validation_cell(value, row, column, data, default_formatter) {
+		const field = column.fieldname;
+		const type = data.row_type;
+		if (type === "header") return `<strong>${escape(data[field] || "")}</strong>`;
+		if (field === "label") {
+			if (type === "item") {
+				return `<a href="#" class="ssb-validate" data-item="${encodeURIComponent(data.item_code)}">${escape(data.label)}</a>`;
+			}
+			return ["title", "section", "total", "summary"].includes(type)
+				? `<strong>${escape(data.label || "")}</strong>`
+				: escape(data.label || "");
+		}
+		if (field === "status") {
+			if (!data.status) return "";
+			const ok = data.status === "MATCH";
+			return `<span class="${ok ? "text-success" : "text-danger"}"><strong>${escape(__(data.status))}</strong></span>`;
+		}
+		if (["remarks", "item_name"].includes(field)) {
+			return `<span title="${escape(data[field] || "")}">${escape(data[field] || "")}</span>`;
+		}
+		if (data[field] === undefined || data[field] === null) return "";
+		let html = default_formatter(value, row, column, data);
+		if (field.startsWith("unexplained_") && data[field]) html = `<span class="text-danger">${html}</span>`;
+		if (["total", "summary"].includes(type)) html = `<strong>${html}</strong>`;
+		return html;
+	}
+
 	function stock_ledger_link(data) {
 		return `<a href="#" class="ssb-ledger" data-row='${encodeURIComponent(
 			JSON.stringify({ i: data.item_code || "", w: data.warehouse || "" })
@@ -106,7 +225,7 @@
 				fieldname: "view",
 				label: __("View"),
 				fieldtype: "Select",
-				options: ["Category Summary", "Balance Listing"],
+				options: ["Category Summary", "Balance Listing", VALIDATION],
 				default: "Category Summary",
 			},
 			{
@@ -148,6 +267,20 @@
 				depends_on: LISTING_ONLY,
 			},
 			{
+				fieldname: "qty_tolerance",
+				label: __("Qty Tolerance"),
+				fieldtype: "Float",
+				depends_on: VALIDATION_ONLY,
+				description: __("Blank = stock quantity precision"),
+			},
+			{
+				fieldname: "value_tolerance",
+				label: __("Value Tolerance"),
+				fieldtype: "Currency",
+				depends_on: VALIDATION_ONLY,
+				description: __("Blank = currency precision"),
+			},
+			{
 				fieldname: "include_zero_stock",
 				label: __("Include Zero Stock"),
 				fieldtype: "Check",
@@ -157,6 +290,9 @@
 		],
 
 		formatter(value, row, column, data, default_formatter) {
+			if (data && data.row_type && is_validation_view()) {
+				return format_validation_cell(value, row, column, data, default_formatter);
+			}
 			if (data && data.row_type) {
 				return format_category_cell(value, row, column, data, default_formatter);
 			}
@@ -189,6 +325,11 @@
 				frappe.set_route("query-report", "Stock Ledger", route);
 			});
 
+			report.page.main.on("click", "a.ssb-validate", function (e) {
+				e.preventDefault();
+				show_validation_transactions(decodeURIComponent($(this).attr("data-item")));
+			});
+
 			report.page.main.on("click", "a.ssb-drill", function (e) {
 				e.preventDefault();
 				show_transactions(
@@ -199,7 +340,7 @@
 
 			report.page.add_inner_button(__("Download Excel (Report Format)"), () => {
 				if (!is_category_view()) {
-					frappe.msgprint(__("The formatted Excel is available in the Category Summary view."));
+					frappe.msgprint(__("The formatted Excel is available in the Category Summary and Reverse Production Validation views."));
 					return;
 				}
 				const filters = JSON.stringify(report.get_filter_values(true));
