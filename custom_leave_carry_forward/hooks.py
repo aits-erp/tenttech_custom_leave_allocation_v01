@@ -20,12 +20,30 @@ fixtures = [
                 [
                     "custom_carry_forward_from_date",
                     "custom_carry_forward_to_date",
-                    "custom_infinite_carry_forward"
+                    "custom_infinite_carry_forward",
+                    "custom_sample_in_time",
+                    "custom_sample_out_time",
+                    "custom_quality_status",
+                    "custom_product_identification",
+                    "custom_is_sample",
+                    "custom_opportunity",
+                    "custom_delivery_date",
+                    "custom_is_sample",
+                    "custom_opportunity",
+                    "custom_opportunity",
+                    "custom_development_code"
                 ]
             ]
         ]
     }
 ]
+
+# Master data the CRM reports rely on: the opportunity stages used by the sales process
+# (inserted when missing, never deleted).
+fixtures.append({
+    "dt": "Sales Stage",
+    "filters": [["name", "in", ["Open", "In Process", "Dispatched", "Won", "Lost", "Re-Sample", "Close"]]]
+})
 
 doctype_js = {
     "Leave Allocation": "public/js/leave_allocation.js",
