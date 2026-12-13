@@ -10,5 +10,7 @@ frappe.query_reports["Opportunity Sample Invoice Report"] = {
 		{ fieldname: "opportunity", label: __("Opportunity Number"), fieldtype: "Link", options: "Opportunity" },
 		{ fieldname: "region", label: __("Region"), fieldtype: "Link", options: "Territory" },
 		{ fieldname: "invoice", label: __("Invoice Number"), fieldtype: "Link", options: "Sales Invoice" },
+		{ fieldname: "sample_code", label: __("Sample Sent Code"), fieldtype: "Link", options: "Item" },
+		{ fieldname: "marketing_person", label: __("Marketing Person"), fieldtype: "Link", options: "User" },
 	],
 };

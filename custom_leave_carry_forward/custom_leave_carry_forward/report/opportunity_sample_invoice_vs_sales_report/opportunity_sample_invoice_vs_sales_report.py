@@ -22,10 +22,19 @@ from frappe.utils import flt
 from custom_leave_carry_forward import crm_data, report_utils as ru
 
 
+# stage of the most advanced commercial document found for the sample
+STAGE_OF = {"Quotation": "Quoted", "Sales Order": "Ordered", "Sales Invoice": "Invoiced"}
+CONVERSION_STATUSES = ("Not Converted", "Quoted", "Ordered", "Invoiced")
+
+
 def execute(filters=None):
 	filters = frappe._dict(filters or {})
 	from_date, to_date = ru.resolve_period(filters)
+	if filters.get("conversion_status") and filters.conversion_status not in CONVERSION_STATUSES:
+		frappe.throw(_("Invalid Conversion Status: {0}").format(filters.conversion_status))
 	samples = crm_data.get_sample_invoice_rows(filters, from_date, to_date)
+	if filters.get("sample_code"):
+		samples = [s for s in samples if s.sample_code == filters.sample_code]
 	for index, sample in enumerate(samples):
 		sample.index = index
 
@@ -57,6 +66,7 @@ def execute(filters=None):
 			"sample_uom": sample.uom,
 			"sample_rate": sample.rate_kg,
 			"sample_currency": sample.currency,
+			"conversion_status": "Not Converted",
 		}
 		matches = sorted(attached.get(sample.index, []), key=lambda l: (l.date, l.doctype, l.name, l.idx))
 		if not matches:
@@ -65,6 +75,7 @@ def execute(filters=None):
 			row = dict(sample_row)
 			row.update(
 				{
+					"conversion_status": STAGE_OF[line.doctype],
 					"document_type": line.doctype,
 					"document": line.name,
 					"document_date": line.date,
@@ -79,8 +90,54 @@ def execute(filters=None):
 				row["qty_difference"] = flt(line.base_qty - sample.base_qty, 6)
 			if line.rate_kg is not None and sample.rate_kg is not None and line.currency == sample.currency:
 				row["rate_difference"] = flt(line.rate_kg - sample.rate_kg, 6)
+				row["rate_difference_pct"] = flt((line.rate_kg - sample.rate_kg) / sample.rate_kg * 100, 2) if sample.rate_kg else None
 			data.append(row)
-	return get_columns(), data
+	if filters.get("document_type"):
+		data = [r for r in data if r.get("document_type") == filters.document_type]
+	if filters.get("conversion_status"):
+		data = [r for r in data if r["conversion_status"] == filters.conversion_status]
+	message = None
+	if not data:
+		message = _("No sample invoices match the selected filters.")
+	return get_columns(), data, message, get_chart(data), get_summary(data)
+
+
+def get_summary(data):
+	# a sample (invoice + code) can be matched by several commercial lines: count it once, at its best stage
+	rank = {k: i for i, k in enumerate(CONVERSION_STATUSES)}
+	best = {}
+	for r in data:
+		key = (r["sample_invoice"], r["sample_code"])
+		if key not in best or rank[r["conversion_status"]] > rank[best[key]]:
+			best[key] = r["conversion_status"]
+	count = lambda status: sum(1 for v in best.values() if v == status)  # noqa: E731
+	converted = sum(1 for v in best.values() if v != "Not Converted")
+	commercial = [r for r in data if r.get("document")]
+	cards = [
+		ru.card(_("Samples Sent"), len(best)),
+		ru.card(_("Converted (Quoted / Ordered / Invoiced)"), converted, indicator="Green"),
+		ru.card(_("Not Converted"), count("Not Converted"), indicator="Red"),
+		ru.card(_("Conversion %"), ru.percent(converted, len(best)), "Percent", "Green"),
+		ru.card(_("Quoted Only"), count("Quoted"), indicator="Orange"),
+		ru.card(_("Ordered, Not Invoiced"), count("Ordered"), indicator="Orange"),
+		ru.card(_("Invoiced"), count("Invoiced"), indicator="Green"),
+		ru.card(_("Commercial Quantity (Kg)"), flt(sum(flt(r["commercial_qty"]) for r in commercial), 3), "Float"),
+	]
+	cards += ru.split_card(_("Commercial Amount"), ru.sum_by(commercial, "currency", "amount"), "Currency", "Green")
+	return cards
+
+
+def get_chart(data):
+	if not data:
+		return None
+	best = {}
+	rank = {k: i for i, k in enumerate(CONVERSION_STATUSES)}
+	for r in data:
+		key = (r["sample_invoice"], r["sample_code"])
+		if key not in best or rank[r["conversion_status"]] > rank[best[key]]:
+			best[key] = r["conversion_status"]
+	values = list(best.values())
+	return {"data": {"labels": [_(k) for k in CONVERSION_STATUSES], "datasets": [{"name": _("Samples"), "values": [values.count(k) for k in CONVERSION_STATUSES]}]}, "type": "bar"}
 
 
 def get_commercial_lines(customers, codes):
@@ -164,6 +221,7 @@ def get_columns():
 		{"label": _("Sample Quantity"), "fieldname": "sample_qty", "fieldtype": "Float", "width": 100},
 		{"label": _("Sample UOM"), "fieldname": "sample_uom", "fieldtype": "Link", "options": "UOM", "width": 70},
 		money("Sample Rate KG", "sample_rate", "sample_currency"),
+		{"label": _("Conversion Status"), "fieldname": "conversion_status", "fieldtype": "Data", "width": 110},
 		{"label": _("Sales Document Type"), "fieldname": "document_type", "fieldtype": "Data", "width": 120},
 		{"label": _("Sales Invoice / Quotation / Order Number"), "fieldname": "document", "fieldtype": "Dynamic Link", "options": "document_type", "width": 170},
 		{"label": _("Sales Document Date"), "fieldname": "document_date", "fieldtype": "Date", "width": 110},
@@ -174,4 +232,5 @@ def get_columns():
 		{"label": _("Currency"), "fieldname": "currency", "fieldtype": "Link", "options": "Currency", "width": 80},
 		{"label": _("Quantity Difference (KG)"), "fieldname": "qty_difference", "fieldtype": "Float", "width": 120},
 		{"label": _("Rate Difference"), "fieldname": "rate_difference", "fieldtype": "Float", "width": 110},
+		{"label": _("Rate Difference %"), "fieldname": "rate_difference_pct", "fieldtype": "Percent", "width": 110},
 	]

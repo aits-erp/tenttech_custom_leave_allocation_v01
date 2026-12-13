@@ -188,3 +188,42 @@ def item_categories(item_codes):
 		for item in frappe.get_all("Item", filters={"name": ["in", part]}, fields=["name", "item_group"]):
 			result[item.name] = category_of(item.item_group)
 	return result
+
+
+# ------------------------------------------------------------------ summary helpers
+
+
+def today():
+	return getdate(nowdate())
+
+
+def sum_by(rows, group_field, value_field):
+	"""{group: sum of value} ignoring rows whose value is None (never counted as zero)."""
+	totals = {}
+	for r in rows:
+		value = r.get(value_field)
+		if value is None:
+			continue
+		totals[r.get(group_field)] = totals.get(r.get(group_field), 0.0) + flt(value)
+	return totals
+
+
+def card(label, value, datatype="Int", indicator="Blue", **extra):
+	"""One report-summary card. ``value`` None is shown as 0 so the layout never breaks."""
+	return {"label": label, "value": value if value is not None else 0, "datatype": datatype, "indicator": indicator, **extra}
+
+
+def percent(part, whole):
+	return flt(part / whole * 100, 2) if whole else 0.0
+
+
+def split_card(label, per_group, datatype="Float", indicator="Blue"):
+	"""One card per group (UOM / currency); a single group keeps the plain label."""
+	if not per_group:
+		return [card(label, 0, datatype, indicator)]
+	cards = []
+	for group, value in sorted(per_group.items(), key=lambda kv: str(kv[0])):
+		text = f"{label} ({group})" if len(per_group) > 1 and group else label
+		extra = {"currency": group} if datatype == "Currency" and group else {}
+		cards.append(card(text, value, datatype, indicator, **extra))
+	return cards

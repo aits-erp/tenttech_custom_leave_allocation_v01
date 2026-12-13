@@ -159,6 +159,32 @@ class TestDailyQualityCard(FrappeTestCase):
 		self.assertEqual(len(sheet), 4)
 		self.assertIn("Under Deviation", [row[9] for row in sheet[1:]])
 
+	def test_summary_cards_quantities_and_percentages(self):
+		columns, rows, message, chart, cards = quality.execute(
+			frappe._dict(company=self.company, from_date=add_days(self.today, -10), to_date=self.today, item_code=self.item)
+		)
+		card = {c["label"]: c["value"] for c in cards}
+		# approved 100 kg (batch 1), not approved 40 kg (batch 2), deviation 100 kg (batch 1)
+		self.assertEqual((card["Total Inspections"], card["Approved"], card["Not Approved"], card["Under Deviation"]), (3, 1, 1, 1))
+		self.assertEqual((card["Inspected Qty"], card["Approved Qty"], card["Not Approved Qty"], card["Under Deviation Qty"]), (240, 100, 40, 100))
+		self.assertAlmostEqual(card["Approval % (Inspections)"], 33.33, 2)
+		self.assertAlmostEqual(card["Approval % (Quantity)"], 100 / 240 * 100, 2)
+		self.assertEqual(chart["data"]["datasets"][0]["values"], [1, 1, 1])
+		self.assertIsNone(message)
+		self.assertEqual({r["inspection_status"] for r in rows}, {"Accepted", "Rejected"})
+
+	def test_product_name_filter_empty_state_and_draft_status(self):
+		rows = self.run_report(item_name="QI-PLAIN")
+		self.assertEqual({r["item_code"] for r in rows}, {self.plain})
+		_c, none, message, chart, cards = quality.execute(frappe._dict(company=self.company, item_name="no such product"))
+		self.assertEqual((none, chart), ([], None))
+		self.assertIn("No Quality Inspections", message)
+		self.assertEqual({c["label"]: c["value"] for c in cards}["Total Inspections"], 0)
+		draft = {r["name"]: r for r in self.run_report(include_draft=1)}[self.draft.name]
+		self.assertEqual(draft["inspection_status"], "Draft")
+		# a name that is mostly SQL must only ever be data
+		self.assertEqual(self.run_report(item_name="x' OR '1'='1"), [])
+
 	def test_user_permissions_apply(self):
 		user = f"{P.lower()}-q@example.com"
 		if not frappe.db.exists("User", user):
@@ -284,6 +310,24 @@ class TestProductionErpReport(FrappeTestCase):
 			self.run_report(item_category="Raw Material")
 		with self.assertRaises(frappe.ValidationError):
 			self.run_report(month="Smarch")
+
+	def test_batch_work_order_year_filters_loss_cards_and_empty_state(self):
+		only = self.rows(batch_no=self.fg_b1)
+		self.assertEqual([(r["batch_no"], r["output_qty"]) for r in only], [(self.fg_b1, 60)])
+		self.assertEqual({r["work_order"] for r in self.rows(work_order=self.wo_sfg)}, {self.wo_sfg})
+		# Year alone is the whole year, whatever From / To say
+		self.assertEqual(len(self.rows(year=self.start.year, from_date=None, to_date=None)), 3)
+		self.assertEqual(self.rows(year=self.start.year - 1, from_date=None, to_date=None), [])
+		first = self.find(self.rows(), self.fg, self.fg_b1)
+		self.assertEqual(first["scrap_qty"], 0)
+		self.assertAlmostEqual(first["process_loss"], 78 - 60, 3)  # input - output - scrap
+		cards = {c["label"]: c["value"] for c in self.run_report()[4]}
+		self.assertEqual((cards["Production Runs"], cards["Completed Runs"], cards["Runs Still In Progress"]), (3, 2, 1))
+		self.assertAlmostEqual(cards["Process Loss (Kg)"], 18 + 12 + 0, 3)
+		self.assertAlmostEqual(cards["Yield % (Kg)"], 110 / 140 * 100, 2)
+		_c, none, message, chart, _s = self.run_report(batch_no="no-such-batch")
+		self.assertEqual((none, chart), ([], None))
+		self.assertIn("No production runs", message)
 
 	def test_runs_and_exports_through_the_desk(self):
 		filters = {"company": self.company, "from_date": self.start, "to_date": self.today}

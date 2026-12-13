@@ -10,7 +10,17 @@ frappe.query_reports["Opportunity Sample Feedback Report"] = {
 		{ fieldname: "customer", label: __("Customer"), fieldtype: "Link", options: "Customer" },
 		{ fieldname: "region", label: __("Region"), fieldtype: "Link", options: "Territory" },
 		{ fieldname: "marketing_person", label: __("Marketing Person"), fieldtype: "Link", options: "User" },
-		{ fieldname: "feedback_status", label: __("Feedback Status"), fieldtype: "Select", options: ["", "Won", "Lost", "Re-Sample"] },
+		{ fieldname: "feedback_status", label: __("Feedback Status"), fieldtype: "Select", options: ["", "Won", "Lost", "Re-Sample", "Pending"] },
 		{ fieldname: "development_code", label: __("Development Code"), fieldtype: "Link", options: "Item" },
+		{ fieldname: "commercial_code", label: __("Commercial Code"), fieldtype: "Link", options: "Item" },
 	],
+
+	formatter(value, row, column, data, default_formatter) {
+		value = default_formatter(value, row, column, data);
+		if (data && column.fieldname === "stage") {
+			const colours = { Won: "#2fa36b", Lost: "#d63b3b", "Re-Sample": "#e07b00" };
+			if (colours[data.stage]) value = `<span style="color:${colours[data.stage]};font-weight:600">${value}</span>`;
+		}
+		return value;
+	},
 };
