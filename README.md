@@ -107,6 +107,11 @@ Include Zero Stock.
   that opens the standard Stock Ledger for that item/warehouse and period. Excel/CSV via the report menu.
 * Batch / serial numbers are not broken out (v15 stores them in Serial and Batch Bundles); inventory dimensions are not included.
 
+## Quality, Production and CRM reports
+
+Seven reports (Daily Quality Card, Production ERP, five Opportunity / sample reports). Field mapping,
+the custom fields they need, known gaps and deployment steps: [REPORT_FIELD_MAPPING.md](REPORT_FIELD_MAPPING.md).
+
 ## Tests
 
 Always pass `--app`; without it bench also runs other apps' test setup, which writes to the site.

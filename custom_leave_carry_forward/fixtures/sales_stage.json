@@ -1,0 +1,37 @@
+[
+ {
+  "doctype": "Sales Stage",
+  "stage_name": "Open",
+  "name": "Open"
+ },
+ {
+  "doctype": "Sales Stage",
+  "stage_name": "In Process",
+  "name": "In Process"
+ },
+ {
+  "doctype": "Sales Stage",
+  "stage_name": "Dispatched",
+  "name": "Dispatched"
+ },
+ {
+  "doctype": "Sales Stage",
+  "stage_name": "Won",
+  "name": "Won"
+ },
+ {
+  "doctype": "Sales Stage",
+  "stage_name": "Lost",
+  "name": "Lost"
+ },
+ {
+  "doctype": "Sales Stage",
+  "stage_name": "Re-Sample",
+  "name": "Re-Sample"
+ },
+ {
+  "doctype": "Sales Stage",
+  "stage_name": "Close",
+  "name": "Close"
+ }
+]
