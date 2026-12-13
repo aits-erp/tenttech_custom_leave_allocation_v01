@@ -30,7 +30,7 @@ Semi Finished Goods) comes from Stock Category Mapping.
 
 import frappe
 from frappe import _
-from frappe.utils import flt, getdate
+from frappe.utils import cint, flt, getdate
 
 from custom_leave_carry_forward import report_utils as ru
 
@@ -42,6 +42,9 @@ NO_WORK_ORDER = "No Work Order"
 def execute(filters=None):
 	filters = frappe._dict(filters or {})
 	from_date, to_date = ru.resolve_period(filters)
+	if not filters.get("month") and cint(filters.get("year")):  # Year alone = the whole year
+		year = cint(filters.year)
+		from_date, to_date = getdate(f"{year}-01-01"), getdate(f"{year}-12-31")
 	if filters.get("item_category") and filters.item_category not in CATEGORIES:
 		frappe.throw(_("Invalid Item Category: {0}").format(filters.item_category))
 	ru.clear_caches()
@@ -51,6 +54,7 @@ def execute(filters=None):
 	for run in sorted(runs.values(), key=lambda r: (r["start_date"] or r["first_entry"], r["item_code"], r["batch_no"] or "")):
 		input_qty = flt(run["input"], 6)
 		output_qty = flt(run["output"], 6)
+		scrap_qty = flt(run["scrap"], 6)
 		data.append(
 			{
 				"item_code": run["item_code"],
@@ -62,6 +66,9 @@ def execute(filters=None):
 				"start_date": run["start_date"],
 				"completion_date": run["completion_date"],
 				"yield_pct": flt(output_qty / input_qty * 100, 2) if input_qty else None,
+				"scrap_qty": scrap_qty,
+				# what went in and came out neither as product nor as recorded scrap
+				"process_loss": flt(input_qty - output_qty - scrap_qty, 6) if input_qty else None,
 				"work_order": run["work_order"],
 				"status": run["status"],
 				"remarks": "; ".join(run["remarks"]),
@@ -69,13 +76,18 @@ def execute(filters=None):
 		)
 	for number, row in enumerate(data, start=1):
 		row["sr_no"] = number
-	return get_columns(), data, None, get_chart(data), get_summary(data)
+	message = None
+	if not data:
+		message = _("No production runs (submitted Manufacture Stock Entries) match the selected filters.")
+	return get_columns(), data, message, get_chart(data), get_summary(data)
 
 
 def build_runs(filters, from_date, to_date):
 	conditions = {"docstatus": 1, "purpose": "Manufacture"}
 	if filters.get("company"):
 		conditions["company"] = filters.company
+	if filters.get("work_order"):
+		conditions["work_order"] = filters.work_order
 	date = ru.date_condition(from_date, to_date)
 	if date:
 		conditions["posting_date"] = date
@@ -134,8 +146,9 @@ def build_runs(filters, from_date, to_date):
 		total_output = sum(q for _r, _b, q in portions)
 
 		consumed = [r for r in lines if r.s_warehouse and not r.is_finished_item and not r.is_scrap_item]
+		scrap = [r for r in lines if r.is_scrap_item and r.t_warehouse]
 		for r, batch, qty in portions:
-			if filters_exclude(filters, r.item_code, categories):
+			if filters_exclude(filters, r.item_code, categories) or (filters.get("batch_no") and batch != filters.batch_no):
 				continue
 			work_order = work_orders.get(entry.work_order)
 			if filters.get("work_order_status") == NO_WORK_ORDER and entry.work_order:
@@ -155,6 +168,7 @@ def build_runs(filters, from_date, to_date):
 					"uom": r.stock_uom,
 					"input": 0.0,
 					"output": 0.0,
+					"scrap": 0.0,
 					"work_order": entry.work_order,
 					"status": work_order.status if work_order else _(NO_WORK_ORDER),
 					"first_entry": entry.posting_date,
@@ -175,6 +189,10 @@ def build_runs(filters, from_date, to_date):
 					skipped += 1
 					continue
 				run["input"] += flt(c.transfer_qty) * factor * share
+			for c in scrap:
+				factor = ru.uom_factor(c.stock_uom, r.stock_uom)
+				if factor is not None:
+					run["scrap"] += flt(c.transfer_qty) * factor * share
 			if skipped:
 				note = _("{0} input row(s) in a UOM that cannot be converted to {1} are not counted ({2})").format(skipped, r.stock_uom, entry.name)
 				if note not in run["remarks"]:
@@ -253,6 +271,8 @@ def get_columns():
 		{"label": _("YIELD %"), "fieldname": "yield_pct", "fieldtype": "Percent", "width": 90},
 		{"label": _("Work Order"), "fieldname": "work_order", "fieldtype": "Link", "options": "Work Order", "width": 140},
 		{"label": _("Production Status"), "fieldname": "status", "fieldtype": "Data", "width": 120},
+		{"label": _("Scrap"), "fieldname": "scrap_qty", "fieldtype": "Float", "width": 90},
+		{"label": _("Process Loss"), "fieldname": "process_loss", "fieldtype": "Float", "width": 100},
 		{"label": _("Remarks"), "fieldname": "remarks", "fieldtype": "Data", "width": 260},
 	]
 
@@ -261,15 +281,25 @@ def get_summary(data):
 	# Quantities of different UOMs are not added together
 	totals = {}
 	for r in data:
-		t = totals.setdefault(r["uom"], [0.0, 0.0])
+		t = totals.setdefault(r["uom"], [0.0, 0.0, 0.0, 0.0])
 		t[0] += flt(r["input_qty"])
 		t[1] += flt(r["output_qty"])
-	cards = [{"label": _("Production Runs"), "value": len(data), "datatype": "Int", "indicator": "Blue"}]
-	for uom, (inp, out) in sorted(totals.items(), key=lambda kv: str(kv[0])):
-		cards.append({"label": _("Input ({0})").format(uom), "value": inp, "datatype": "Float", "indicator": "Orange"})
-		cards.append({"label": _("Output ({0})").format(uom), "value": out, "datatype": "Float", "indicator": "Green"})
+		t[2] += flt(r["scrap_qty"])
+		t[3] += flt(r["process_loss"])
+	running = sum(1 for r in data if r["status"] in ("In Process", "Not Started", "Draft"))
+	cards = [
+		ru.card(_("Production Runs"), len(data)),
+		ru.card(_("Completed Runs"), sum(1 for r in data if r["status"] == "Completed"), indicator="Green"),
+		ru.card(_("Runs Still In Progress"), running, indicator="Orange"),
+		ru.card(_("Runs Without Input"), sum(1 for r in data if not r["input_qty"]), indicator="Red"),
+	]
+	for uom, (inp, out, scrap, loss) in sorted(totals.items(), key=lambda kv: str(kv[0])):
+		cards.append(ru.card(_("Input ({0})").format(uom), inp, "Float", "Orange"))
+		cards.append(ru.card(_("Output ({0})").format(uom), out, "Float", "Green"))
+		cards.append(ru.card(_("Scrap ({0})").format(uom), scrap, "Float", "Orange"))
+		cards.append(ru.card(_("Process Loss ({0})").format(uom), loss, "Float", "Red"))
 		if inp:
-			cards.append({"label": _("Yield % ({0})").format(uom), "value": flt(out / inp * 100, 2), "datatype": "Percent", "indicator": "Blue"})
+			cards.append(ru.card(_("Yield % ({0})").format(uom), ru.percent(out, inp), "Percent"))
 	return cards
 
 

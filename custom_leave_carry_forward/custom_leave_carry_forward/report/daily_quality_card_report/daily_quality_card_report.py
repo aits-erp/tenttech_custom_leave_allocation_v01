@@ -15,10 +15,15 @@ Quantity           The inspected row of the reference document (``child_row_refe
                    the rows of that item), in stock UOM. When the row holds several batches
                    (Serial and Batch Bundle) only the inspected batch counts. Job Card: total
                    completed qty. Blank when there is no reference: nothing is invented.
+Inspection Status  Quality Inspection.status (Accepted / Rejected) once submitted, "Draft" before
 Sample In / Out    Custom fields ``custom_sample_in_time`` / ``custom_sample_out_time``
 Quality Status     Custom field ``custom_quality_status`` (Approved / Not Approved / Under
                    Deviation). When blank: Accepted -> Approved, Rejected -> Not Approved.
 =================  ==========================================================================
+
+Summary cards: inspections by quality status; inspected / approved / not approved / under
+deviation quantity (per UOM, only inspections that have a quantity); approval % by inspection
+count and by quantity.
 """
 
 import frappe
@@ -68,11 +73,12 @@ def execute(filters=None):
 				"sample_in_time": qi.custom_sample_in_time,
 				"sample_out_time": qi.custom_sample_out_time,
 				"quality_status": status,
+				"inspection_status": qi.status if qi.docstatus == 1 else _("Draft"),
 			}
 		)
 	for number, row in enumerate(data, start=1):
 		row["sr_no"] = number
-	return get_columns(), data, None, None, get_summary(data)
+	return get_columns(), data, get_message(data), get_chart(data), get_summary(data)
 
 
 def get_inspections(filters, from_date, to_date):
@@ -81,6 +87,9 @@ def get_inspections(filters, from_date, to_date):
 		conditions["company"] = filters.company
 	if filters.get("item_code"):
 		conditions["item_code"] = filters.item_code
+	if filters.get("item_name"):
+		# a bound parameter, never concatenated into SQL
+		conditions["item_name"] = ["like", f"%{filters.item_name}%"]
 	if filters.get("batch_no"):
 		conditions["batch_no"] = filters.batch_no
 	date = ru.date_condition(from_date, to_date)
@@ -92,7 +101,7 @@ def get_inspections(filters, from_date, to_date):
 		fields=[
 			"name", "report_date", "item_code", "item_name", "batch_no", "status", "custom_quality_status",
 			"custom_sample_in_time", "custom_sample_out_time", "reference_type", "reference_name",
-			"child_row_reference", "creation",
+			"child_row_reference", "creation", "docstatus",
 		],  # fmt: skip
 		order_by="report_date asc, creation asc",
 		limit_page_length=0,
@@ -169,15 +178,54 @@ def get_columns():
 		{"label": _("SAMPLE IN TIME"), "fieldname": "sample_in_time", "fieldtype": "Time", "width": 110},
 		{"label": _("SAMPLE OUT TIME"), "fieldname": "sample_out_time", "fieldtype": "Time", "width": 110},
 		{"label": _("QUALITY STATUS"), "fieldname": "quality_status", "fieldtype": "Data", "width": 130},
+		{"label": _("Inspection Status"), "fieldname": "inspection_status", "fieldtype": "Data", "width": 110},
 		{"label": _("Quality Inspection"), "fieldname": "name", "fieldtype": "Link", "options": "Quality Inspection", "width": 150},
 	]
 
 
 def get_summary(data):
 	count = lambda status: sum(1 for r in data if r["quality_status"] == status)  # noqa: E731
-	return [
-		{"label": _("Inspections"), "value": len(data), "datatype": "Int", "indicator": "Blue"},
-		{"label": _("Approved"), "value": count("Approved"), "datatype": "Int", "indicator": "Green"},
-		{"label": _("Not Approved"), "value": count("Not Approved"), "datatype": "Int", "indicator": "Red"},
-		{"label": _("Under Deviation"), "value": count("Under Deviation"), "datatype": "Int", "indicator": "Orange"},
+	approved, rejected, deviation = count("Approved"), count("Not Approved"), count("Under Deviation")
+
+	def quantity(status=None):
+		return ru.sum_by([r for r in data if status is None or r["quality_status"] == status], "uom", "qty")
+
+	total_qty, approved_qty = quantity(), quantity("Approved")
+	cards = [
+		ru.card(_("Total Inspections"), len(data), "Int", "Blue"),
+		ru.card(_("Approved"), approved, "Int", "Green"),
+		ru.card(_("Not Approved"), rejected, "Int", "Red"),
+		ru.card(_("Under Deviation"), deviation, "Int", "Orange"),
+		ru.card(_("Approval % (Inspections)"), ru.percent(approved, len(data)), "Percent", "Green"),
 	]
+	cards += ru.split_card(_("Inspected Qty"), total_qty, indicator="Blue")
+	cards += ru.split_card(_("Approved Qty"), approved_qty, indicator="Green")
+	cards += ru.split_card(_("Not Approved Qty"), quantity("Not Approved"), indicator="Red")
+	cards += ru.split_card(_("Under Deviation Qty"), quantity("Under Deviation"), indicator="Orange")
+	if len(total_qty) == 1:  # a percentage of quantities is only meaningful in one unit
+		uom = next(iter(total_qty))
+		cards.append(ru.card(_("Approval % (Quantity)"), ru.percent(approved_qty.get(uom, 0), total_qty[uom]), "Percent", "Green"))
+	return cards
+
+
+def get_message(data):
+	if not data:
+		return _("No Quality Inspections match the selected filters. Only submitted inspections are shown unless Include Draft is ticked.")
+	missing = sum(1 for r in data if r["qty"] is None)
+	if missing:
+		return _("{0} inspection(s) have no quantity: their reference document has no matching row. They are left out of the quantity totals.").format(missing)
+	return None
+
+
+def get_chart(data):
+	if not data:
+		return None
+	statuses = ["Approved", "Not Approved", "Under Deviation"]
+	return {
+		"data": {
+			"labels": [_(x) for x in statuses],
+			"datasets": [{"name": _("Inspections"), "values": [sum(1 for r in data if r["quality_status"] == x) for x in statuses]}],
+		},
+		"type": "bar",
+		"colors": ["#2fa36b"],
+	}

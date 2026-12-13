@@ -30,7 +30,7 @@ FEEDBACK_STATUSES = ("Won", "Lost", "Re-Sample")
 
 OPPORTUNITY_FIELDS = [
 	"name", "transaction_date", "opportunity_from", "party_name", "customer_name", "territory", "country",
-	"company", "sales_stage", "status", "expected_closing", "opportunity_owner", "custom_product_identification",
+	"company", "sales_stage", "status", "expected_closing", "opportunity_owner", "custom_product_identification", "modified",
 ]  # fmt: skip
 
 
