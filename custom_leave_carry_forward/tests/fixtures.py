@@ -144,3 +144,25 @@ def work_order_entry(wo, purpose, qty, posting_date, submit=True):
 	if submit:
 		se.submit()
 	return se.name
+
+
+def run_from_desk(report_name, filters):
+	"""Run a report the way the Desk does (permission check, columns, rows)."""
+	from frappe.desk.query_report import run
+
+	return run(report_name, filters=frappe._dict(filters), ignore_prepared_report=True)
+
+
+def export_xlsx(report_name, filters):
+	"""The Desk's own Excel export of a report, as rows of cell values (header row first)."""
+	from io import BytesIO
+
+	from frappe.desk.query_report import _export_query
+	from openpyxl import load_workbook
+
+	params = frappe._dict(
+		report_name=report_name, file_format_type="Excel", filters=filters, applied_filters=filters,
+		include_indentation=0, include_filters=0, visible_idx=[],
+	)  # fmt: skip
+	_name, _ext, content = _export_query(params, {}, populate_response=False)
+	return [[cell.value for cell in row] for row in load_workbook(BytesIO(content)).active.iter_rows()]

@@ -160,6 +160,11 @@ Manufacture entries, Delivery Note with return, a stock-updating Sales Invoice, 
 Material Receipt, a Stock Reconciliation, a cancelled Manufacture, a backdated Manufacture, and
 forced quantity and value mismatches. Batch / serial items and subcontracting have no dedicated tests.
 
+## Quality, Production and CRM reports
+
+Seven reports (Daily Quality Card, Production ERP, five Opportunity / sample reports). Field mapping,
+the custom fields they need, known gaps and deployment steps: [REPORT_FIELD_MAPPING.md](REPORT_FIELD_MAPPING.md).
+
 ## Tests
 
 Always pass `--app`; without it bench also runs other apps' test setup, which writes to the site.
